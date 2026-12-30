@@ -1,16 +1,22 @@
 # V5_R001_PRELAUNCH_AUDIT_V2
 
-Status: **engineering feasibility only** — `S0`–`S3` executed under the owner's 2026-09-27 pre-launch
-directive §10 authorization (fly122, consumed training prompts only). No capability holdout was
-contacted, the 93-component reserve stays sealed, no scientific training result exists, and
+Status: **engineering feasibility only** — `S0`–`S3` first run on fly122 under the owner's
+2026-09-27 pre-launch directive §10 authorization (10 GB card: STOP_FOR_OWNER). On 2026-12-30 the
+owner moved the V5-R001 compute node to **fly90 (RTX 3090 24 GB)**; S0–S3 were re-run there and
+all PASSED (same code, same frozen stack, one allowed S1 knob
+`gpu_memory_utilization 0.30 → 0.60`). No capability holdout was contacted, the 93-component
+reserve stays sealed, no scientific training result exists, and
 `V5_R001_FORMAL_TRAINING_AUTHORIZED: NO`.
 
-Host of record: **fly122** (RTX 3080 10 GB, 48 SM, 62 GiB RAM), stack pinned by
+Hosts of record: **fly122** (RTX 3080 10 GB, 48 SM, 62 GiB RAM) for the 10 GB audit;
+**fly90** (RTX 3090 24 GB, 82 SM, 62 GiB RAM) for the 2026-12-30 re-run. Stack pinned by
 `experiments/manifests/p3_0_environment.yaml`. Docker oracle `tinylean-rl-lean-oracle-v5`
-(`sha256:588a2cbb…3ffd9`, `LEAN_SERVER_MAX_REPLS=1`) healthy throughout.
+(`sha256:588a2cbb…3ffd9`, `LEAN_SERVER_MAX_REPLS=1`) healthy throughout on both hosts (fly90
+instance: local `127.0.0.1:8020`, 16 GiB mem / 32 GiB memswap, cold canary 164 s).
 
-Executed against `915622e` (S1 attempts and every labelled diagnostic), `616c0b5` (this report; S0
-re-run + artifact commit). The dict below is the §16 field list, exactly.
+Executed against `915622e` (S1 attempts and every labelled diagnostic), `616c0b5` (S0 re-run +
+artifact commit), `9840e98` (fly90 S0–S3 re-run + ANSI-prefix parser fix). The dict below is
+the §16 field list, exactly.
 
 ```yaml
 V5_R001_PRELAUNCH_AUDIT_V2:
@@ -151,24 +157,57 @@ V5_R001_PRELAUNCH_AUDIT_V2:
               short at ~99.5 % occupancy). The static training footprint alone (bf16 params +
               grads + fp32 master + Adam m/v) is 8.88 GiB, so under the frozen science stack the
               10 GB card has no headroom for the update"
+    fly90_2026_12_30:         # owner decision: fly90 (RTX 3090 24 GB) is the compute node
+      artifact: experiments/results/v5_r001_smoke/s1/attempts.json
+      attempts: 2
+      diff_table:
+        - attempt: 1
+          knobs: "S1 baseline unchanged (gpu_memory_utilization 0.30, the fly122 value)"
+          outcome: FAILED   # vLLM KV-cache sizing: needs 0.55 GiB for max_model_len=5120,
+                            # 0.41 GiB available (estimated max model length 3808); on 24 GB
+                            # util 0.30 caps the vLLM budget below the profile-run peak
+          seconds: 197.3
+          peak_vram_mib: 10227
+        - attempt: 2
+          knobs: "gpu_memory_utilization 0.30 -> 0.60 (one knob, §12)"
+          outcome: SUCCESS
+          steps: 3
+          seconds: 874.5, seconds_per_step: 291.5, peak_vram_mib: 24089
+          metrics: "step1 pg_loss -0.001154 / grad_norm 0.1744 / entropy 14.69;
+                    step2 4.14e-06 / 0.0005 / 17.58; step3 -0.000291 / 0.1897 / 21.23"
+      final_memory_settings: "S1 baseline + actor_rollout_ref.rollout.gpu_memory_utilization=0.60
+                              (identical in both arms)"
+      step_timing_s: "step2 78.7 (gen 49.9, update_actor 10.1, old_log_prob 3.0, adv 15.7);
+                      step3 59.4 (gen 40.1, update_actor 9.9, old_log_prob 2.7, adv 6.6);
+                      step1 575.4 (update_actor 522.3) - one-time outlier, not reproduced in
+                      the single-step S2/S3 runs (~59 s step)"
+      parse_note: "attempts.json was written before the ANSI-prefix parser fix (9840e98), so its
+                   metrics/r001 fields are empty; the same log re-parsed into
+                   s1/attempt2_reparsed.json (log sha256 verified)"
 
   S2:
-    status: NOT RUN - blocked by S1's STOP_FOR_OWNER (both conditions need the GPU stack that
-            OOMs; re-running them on the diagnostic stack would make the parity claim about a
-            stack the owner has not authorized)
+    status: "PASSED on fly90 2026-12-30 (lambda=0 + lambda=1, 1 step per condition,
+             util 0.60); NOT RUN on fly122 (blocked there by S1's STOP_FOR_OWNER)"
+    artifact: experiments/results/v5_r001_smoke/s2/parity.json
+    passed: true, violations: []
     lambda0_parity: "offline fixtures pass bit-for-bit at lambda=0 vs the pinned estimator and vs
                      the V1 outcome-only formula (tests/test_v5_r001_process_credit.py,
                      script v5_r001_online_credit replay: 0 mismatches over 5488 stored
-                     candidates)"
-    lambda1_tensor_valid: "constructed + pinned by fixtures (counters non-zero, precedence
-                           respected, mask respected); no live-stack evidence yet"
-    loss_delta: null
-    gradient_delta: null
+                     candidates); LIVE on fly90: lambda0_equals_pinned_drgrpo=true,
+                     max_abs_lambda0_delta=0.0, parity rows 16 / groups 4"
+    lambda1_tensor_valid: "LIVE on fly90: lambda1_equals_frozen_additions=true,
+                           max_abs_lambda1_delta=0.0, lambda_process=1.0,
+                           credit_tokens_expected=30, stats credit_tokens=30"
+    loss_delta: 5.985968388043817e-06
+    gradient_delta: 0.0013012290000915527
+    prompt_rows_identical: true
+    conditions: "lambda0 231.1 s, peak 18129 MiB; lambda1 199.5 s, peak 18129 MiB"
 
   S3:
-    status: "stored-data variant COMPLETE (CPU/verifier, no generation, no GPU);
-             smoke-generated variant blocked with S1"
-    artifact: experiments/manifests/v5/v5_r001_online_replay.json
+    status: "stored-data variant COMPLETE; smoke-generated variant PASSED on fly90 2026-12-30
+             (1 step + oracle archive, util 0.60)"
+    artifact: experiments/manifests/v5/v5_r001_online_replay.json   # stored-data variant
+    fly90_artifact: experiments/results/v5_r001_smoke/s3/online_counters.json
     data: "5488 stored consumed-training candidates (Phase-B raw items + V1 rollout sources)"
     counters: {mapped: 25197, ambiguous: 0, outside_response: 56, retokenization_mismatch: 0,
                conflict: 56, infra_censored: 3048, no_code: 0}
@@ -176,39 +215,38 @@ V5_R001_PRELAUNCH_AUDIT_V2:
     advantage_tensor_probe: {rows: 4, width: 3720, credit_tokens_applied: 53,
                              dropped_by_mask: 0, out_of_range: 0,
                              lambda0_equals_v1_bit_for_bit: true}
+    fly90_live_counters: {rows: 16, submitted: 7, verified: 1, no_code: 9, mapped: 41,
+                          retokenization_mismatch: 1, infra_censored: 0, positions_total: 30,
+                          archive_records: 7, archive_bytes: 97424, seconds: 201.3,
+                          peak_vram_mib: 14773}
     live_rollout_counters: "one live step's online reward ran on the diagnostic stack:
                             rows 16, submitted 7, verified 2, no_code 9, mapped 82,
                             retokenization_mismatch 2, infra_censored 0"
 
   compute_projection:
     structure: "40-60 steps x 2 arms x 2 seeds = 4 runs"
-    measured_cost: "not derivable - no optimizer step completed on this card"
-    verifier_floor: "16 candidates/step x 9.85 s/candidate (measured, serialized) ~ 2.6 min/step
-                     of verifier time alone; 50 steps x 4 runs ~ 8.8 h verifier-bound, before
-                     generation, log-prob and update phases"
+    measured_cost: "fly90/3090: n=4 steady-state step 59-79 s (S1 steps 2-3); single-step runs
+                   ~200 s incl. ~140 s startup (S2/S3); V1 anchor at the formal n=8 shape on the
+                   same 3090: 143.6 s/step mean (p3_0_complete: 136.4 s). 60 steps x 4 runs
+                   ~9.6 h; 40 steps x 4 runs ~6.4 h; one-time S1 step-1 outlier 575 s"
+    evaluation: "N=192 x n=8 = 1536 candidates per model; V1 anchor 512 candidates
+                 2453-4506 s => ~2.0-3.8 h per model; 5 models (theta0 + 4 finals) ~5-19 h
+                 (see docs/v5/V5-R001_formal_plan.md section 3.2)"
+    verifier_floor: "online reward verification measured 5-17 s per 16-candidate step
+                     (0.3-1.1 s/row), far below the 9.85 s/candidate Phase-B anchor"
 
-  recommended_seeds_per_arm: "2 (unchanged from §16); the S1-cost-based revision cannot be
-                              computed - no step cost exists yet"
-  recommended_horizon: "40-60 steps (unchanged); same reason"
+  recommended_seeds_per_arm: "2 paired seeds per arm (draft §11; unchanged)"
+  recommended_horizon: "60 steps preferred, 40 the cheaper alternative (measured cost above)"
   recommended_holdout_N: "192 (power v2 planning target, H1 capacity supports 128/192/256)"
 
   remaining_blockers:
-    - "10 GB fit (STOP condition, §12): no §12-compliant configuration completes an optimizer
-       step. Both recorded attempts OOM at the vLLM profile run; every labelled diagnostic on
-       top of max_num_seqs=16 clears the rollout, reward and backward phases and then dies in
-       the first optimizer step's lazy Adam allocation. The deficit is structural - 8.88 GiB of
-       static training state on a 9.64 GiB-usable card - not a tunable"
-    - "the pivotal value max_num_seqs=1024 (pinned by third_party/.../rollout/rollout.yaml:59)
-       is outside the §10.2 allowed-knob list - owner decision required; with max_num_seqs=16
-       the vLLM-side OOM is fully cleared"
-    - "if the 10 GB card stays the target, a fitting update needs a change outside the
-       memory-knob space (e.g. optimizer-state precision, fp32 master weights, a bigger card).
-       Identified only; NOT implemented or probed - each would alter the frozen training stack
-       and is an owner decision"
-    - "S2 (lambda=0 parity with loss/gradient deltas, lambda=1 tensor construction) blocked:
-       both conditions need the GPU stack that OOMs"
-    - "S3 smoke-generated variant blocked; the stored-data variant is complete"
-    - "thresholds/gates, horizon, seeds and holdout N remain owner decisions"
+    - "engineering feasibility: RESOLVED on fly90 (RTX 3090 24 GB) - S0-S3 PASSED 2026-12-30"
+    - "owner freeze decisions before any formal run: horizon (40 vs 60), seeds (2 per arm),
+       holdout N (192 vs 128/256), practical gate/threshold, checkpoint grid, evaluation
+       concurrency; see docs/v5/V5-R001_formal_plan.md section 2"
+    - "formal runner (steps H, n=8, save grid), checkpoint export, evaluation driver and
+       canonical analyzer still to be built before the launch window"
+    - "V5_R001_FORMAL_TRAINING_AUTHORIZED stays NO until the owner's freeze + launch act"
 
   V5_R001_FORMAL_TRAINING_AUTHORIZED: NO
 ```
@@ -232,3 +270,16 @@ V5_R001_PRELAUNCH_AUDIT_V2:
 * **Descriptor note.** `R001_ENTRY` prints `"runner": "verl.trainer.main_ppo.TaskRunner"` because
   Ray keeps the parent's creation descriptor; the worker-side `(R001TaskRunner pid=…)` prefix and
   the `R001_STACK` line prove the derived runner executed. Cosmetic, not a blocker.
+* **fly90 re-run (2026-12-30).** Owner decision: fly90 (RTX 3090 24 GB) is the V5-R001 compute
+  node; registry `host_policy` amended. Same stack, same data/model hashes, same pinned oracle
+  image (local `tinylean-rl-lean-oracle-v5` @ 127.0.0.1:8020, cold canary 164 s). S0–S3 all
+  passed; the only knob difference to the fly122 baseline is
+  `gpu_memory_utilization 0.30 → 0.60` (S1 attempt 2, §12 one-knob retry).
+  Two audit-environment notes: (a) a launch-shell `TMPDIR` too long for Ray's AF_UNIX socket
+  (107 bytes) produced one spurious 5.7 s `FAILED` record, archived rename-only as
+  `experiments/results/v5_r001_smoke/s1_launch_env_failed_20261230/` (never in `attempts.json`);
+  (b) Ray ANSI-colors the worker prefix on a captured log, which had emptied the parsed
+  `metrics`/`r001` fields of the SUCCESS attempt - fixed in `9840e98` (regression test), and the
+  same log re-parsed into `s1/attempt2_reparsed.json` (log sha256 verified).
+* **No formal plan changes any frozen science.** `docs/v5/V5-R001_formal_plan.md` is a draft for
+  owner freeze; it adds no endpoint, no threshold and no intervention change.

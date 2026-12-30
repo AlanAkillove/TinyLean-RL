@@ -1,16 +1,17 @@
-# V5-R001 — Outcome-only RLVR vs Process-Verified RLVR: preregistration DRAFT (rev. 3)
+# V5-R001 — Outcome-only RLVR vs Process-Verified RLVR: preregistration DRAFT (rev. 4)
 
 **Status: `DRAFT_FOR_OWNER_REVIEW` — NOT frozen, NOT approved, and NO scientific run is
-authorized by this document.** Rev. 3 implements the owner's 2026-09-27 pre-launch directive
-(the ~20-section review that (a) accepted the two-arm design in principle, (b) resolved three
-owner decisions, (c) froze the intervention, and (d) authorized engineering feasibility work
-S0–S3 only).
+authorized by this document.** Rev. 4 (2026-12-30) supersedes rev. 3: the 10 GB fly122 card could
+not complete an optimizer step (STOP_FOR_OWNER, audit v2), the owner moved the V5-R001 compute
+node to **fly90 (RTX 3090 24 GB)**, S0–S3 were re-run there and all PASSED, and the formal run
+plan is in `docs/v5/V5-R001_formal_plan.md`. Rev. 3 implemented the owner's 2026-09-27 pre-launch
+directive (§1–§20).
 
 ```
-V5_R001_DRAFT_CREATED:               YES (rev. 1 at 020ec51, rev. 2 at 4520413, rev. 3 = this document)
+V5_R001_DRAFT_CREATED:               YES (rev. 1 at 020ec51, rev. 2 at 4520413, rev. 3 at edfeff5, rev. 4 = this document)
 V5_R001_FORMAL_TRAINING_AUTHORIZED:  NO
 V5_R001_TRAINING_LAUNCHED:           NO
-V5_R001_ENGINEERING_SMOKE_RUN:       AUTHORIZED_S0_S3_NOT_YET_RUN
+V5_R001_ENGINEERING_SMOKE_RUN:       COMPLETE - S0-S3 PASSED ON FLY90 (2026-12-30, 9840e98)
 SEALED_RESERVE_TOUCHED:              0
 ```
 
@@ -20,9 +21,12 @@ and the earlier design-audit review. **Every item marked OPEN is an owner decisi
 freeze (§17) is a separate act from the launch. Nothing here authorizes loading a model,
 generating a token for capability evidence, or updating a weight.
 
-Rev. 3 supersedes rev. 2: the intervention that rev. 2 left OPEN is now frozen by owner decision
-(§3, §4, §7), the holdout decision is resolved to H1 (§14), and the engineering-smoke protocol is
-specified per stage (§10). Corrections are listed in §18.
+Rev. 4 supersedes rev. 3: compute node **fly90** (owner decision 2026-12-30), S0–S3 measured
+results on fly90 (one allowed knob: `gpu_memory_utilization=0.60`), and the formal-run plan and
+budget (`docs/v5/V5-R001_formal_plan.md`). Rev. 3 superseded rev. 2: the intervention that
+rev. 2 left OPEN is frozen by owner decision (§3, §4, §7), the holdout decision is resolved to
+H1 (§14), and the engineering-smoke protocol is specified per stage (§10). Corrections are
+listed in §18.
 
 ---
 
@@ -336,12 +340,18 @@ alongside Δ(mean tokens), Δ(P95 tokens), Δ(truncation rate), Δ(tactic count)
 B's gain is confined to the short bins, that is evidence for `B_PROCESS_ONLY` with a length
 mechanism, not for a capability GO.
 
-## 10. Engineering feasibility: S0–S3 on fly122 (owner §10–§14, §19)
+## 10. Engineering feasibility: S0–S3 (owner §10–§14, §19) — re-run on fly90 2026-12-30
 
-Formal node: **fly122, RTX 3080 10 GB** (48 SM, 62 GiB RAM, 16 cores). It remains the formal node;
-nothing moves to fly90. The training stack matches `experiments/manifests/p3_0_environment.yaml`
+Formal compute node (owner decision 2026-12-30, rev. 4): **fly90, RTX 3090 24 GB** (82 SM,
+62 GiB RAM). The 2026-09-27 platform (fly122, RTX 3080 10 GB) first ran S0–S3 and hit
+`STOP_FOR_OWNER`: no configuration inside the §10.2 allowed-knob list completes one optimizer
+step (8.88 GiB measured static state on a 9.64 GiB-usable card; audit v2). On fly90 the same
+stack completed the smoke with one allowed knob: `gpu_memory_utilization 0.30 → 0.60`
+(S1 attempt 2). The stack matches `experiments/manifests/p3_0_environment.yaml`
 (torch 2.7.0 / vllm 0.9.1 / transformers 4.53.3 / ray 2.48.0 / flash_attn 2.8.0.post2 /
-kimina-client 0.2.1 / verl 0.5.0.dev0, submodule `e16b605e`).
+kimina-client 0.2.1 / verl 0.5.0.dev0, submodule `e16b605e`); pinned oracle
+`tinylean-rl-lean-oracle-v5` (`sha256:588a2cbb…3ffd9`, `LEAN_SERVER_MAX_REPLS=1`) runs locally on
+fly90 at `http://127.0.0.1:8020` (16 GiB mem / 32 GiB memswap, cold canary 164 s).
 
 **The owner has issued blanket authorization for S0–S3 (no further approval between stages).** All
 four stages: consumed training/development prompts only; no capability holdout; no final reserve;
@@ -401,6 +411,13 @@ mapping → collision resolution → process advantage tensor. Required counters
 | **static subtotal** | | **11.2 GiB** |
 | lm_head logits, per 1 024 tokens of micro-batch, fp32 | | 0.58 GiB (3.1 GiB at 5 120) |
 
+**Measured correction (audit v2; fly90 2026-12-30).** The measured model has **596 049 920**
+parameters (tied embeddings), not 751 632 384: the measured static subtotal is **8.88 GiB**
+(bf16 params 1 192 099 840 B, bf16 grads 1 192 099 840 B, fp32 master 2 384 199 680 B, Adam m+v
+4 768 399 360 B). The table's 11.2 GiB overstates by ~25 % but the conclusion is unchanged: on
+the 9.64 GiB-usable 10 GB card no optimizer step fits (`STOP_FOR_OWNER`, audit v2), and on the
+24 GB fly90 card the same stack runs at `gpu_memory_utilization=0.60` (S1 peak 24 089 MiB).
+
 A 10 GB card exposes ≈ 9.5 GiB minus the CUDA/vLLM context, so **the static optimizer state alone
 does not fit** without offload; and the V1 measurement confirms the direction: at the frozen shape
 (`tb4 → 32 seq`, micro 2, vLLM util 0.40, `max_num_batched_tokens=5120`) the run peaked at
@@ -431,21 +448,43 @@ S2's parity comparison test.
 LoRA is a *semantically different* method (different parameterization, different V1 precedent) and
 would itself need an owner decision; it is not an automatic fallback.
 
-## 11. Seeds, horizon, checkpoints (owner §16, §17) — provisional until S1
+### 10.6 S0–S3 result on fly90 (2026-12-30)
+
+- **S0** — passed, 0 violations (`experiments/results/v5_r001_smoke/s0/config_audit.json`;
+  measured 596 049 920 params, 8.88 GiB static).
+- **S1** — attempt 1 `FAILED` at vLLM KV-cache sizing with `gpu_memory_utilization=0.30`
+  (0.41 GiB available vs 0.55 GiB needed for `max_model_len=5120`: 0.30 is a 10 GB value);
+  attempt 2 `SUCCESS` after exactly one allowed knob (`0.30 → 0.60`): 3 optimizer steps,
+  874.5 s total, 291.5 s/step, peak 24 089 MiB, `pg_loss` −0.001154 / 4.14e-6 / −0.000291.
+  Steady-state step timing (n=4): 59–79 s (gen 40–50 s, update_actor ~10 s).
+- **S2** — `PASSED` (`s2/parity.json`): λ=0 and λ=1 self-checks exact
+  (`max_abs_lambda0_delta=0.0`, `max_abs_lambda1_delta=0.0`, `prompt_rows_identical=true`),
+  `loss_delta=5.99e-06`, `gradient_delta=1.30e-03`.
+- **S3** — `PASSED` (`s3/online_counters.json`): mapped 41, no_code 9, retokenization_mismatch 1,
+  infra_censored 0, archive 7 records (97 424 B), 201.3 s, peak 14 773 MiB; stored-data variant
+  (`v5_r001_online_replay.json`) stays complete.
+
+Final memory settings (both arms, §10.2 allowed list only): `gpu_memory_utilization=0.60` plus
+the S1 baseline knobs (gradient checkpointing, activation offload, param/optimizer offload,
+dynamic bsz, micro-batch 1, 5120 token caps, `max_num_seqs=1024`). Full record:
+`docs/v5/V5-R001_prelaunch_audit_v2.md` and `docs/v5/V5-R001_formal_plan.md`.
+
+## 11. Seeds, horizon, checkpoints (owner §16, §17) — measured basis filled, owner freezes
 
 * **Seeds.** **2 paired training seeds per arm preferred** (one seed per arm is insufficient for a
-  strong claim). Seeds are paired (same seed → same data order, same sampling). **Not frozen**
-  until the S1 GPU-hour estimates are in.
-* **Horizon.** Provisional candidate band **40–60 optimizer steps**; not frozen. After S1 the
-  pre-launch report must give measured seconds/step, the generation / verification / optimization
-  fractions, and projected GPU-hours for 40 and 60 steps × 2 arms × 2 seeds; the owner freezes.
+  strong claim). Seeds are paired (same seed → same data order, same sampling), and the seed →
+  schedule mapping is frozen in the preregistration. **Not frozen** — owner.
+* **Horizon.** Candidate band **40–60 optimizer steps**; **owner freezes**. Measured basis from
+  the fly90 S1/S2/S3 smokes (n=4 steady state 59–79 s/step; V1 n=8 anchor 143.6 s/step on the
+  same 3090): 60 steps × 4 runs ≈ 9.6 h, 40 steps × 4 runs ≈ 6.4 h; the full projection incl.
+  evaluation is in `docs/v5/V5-R001_formal_plan.md` §3 and §13.3 below.
 * **Checkpoints.** Chosen by rule in advance (final + a fixed periodic grid), evaluated on the same
   theorems with the same generation policy. **No early stopping based on holdout. No checkpoint
   picking from final capability outcomes.**
 * **Models evaluated.** theta0, CONTROL final, TREATMENT final (+ every pre-registered
   intermediate). Same theorems, per-model seeds, n, temperature, top_p, max_response and verifier;
-  all checkpoints evaluated on fly122 (the E023 host-harmonization precedent: cross-device vLLM
-  sampling is not trajectory-identical).
+  all checkpoints evaluated on **fly90** (single evaluation host; the E023 host-harmonization
+  precedent: cross-device vLLM sampling is not trajectory-identical).
 
 ## 12. Endpoints (owner §9, §13, §17)
 
@@ -482,36 +521,43 @@ capability evidence**: the evaluation stays blind to the process channel.
 | info-tree verification, serialized | 9.85 s/candidate mean, p90 23.7, p99 134.9 | 2 476 Phase-B raw records |
 | eval generation+verify, 512 candidates | 2 453–4 506 s total, 1 721–3 766 s of it verification | `p3c_fixed_eval.yaml` |
 
-### 13.2 Per-step estimate on fly122 (to be replaced by S1 measurements)
+### 13.2 Measured per-step cost on fly90 (2026-12-30; S1/S2/S3, n=4)
 
-Generation: 3080 (48 SM) vs 3090 (82 SM) ⇒ ~1.3–1.9× slower ⇒ 115–170 s. Update with full
-offloading and micro 1: 18.6 s ⇒ 45–90 s (CPU-Adam bound). Old log-prob: 6–10 s. Verifier at
-32 candidates/step with the info tree: **315 s serialized** (`LEAN_SERVER_MAX_REPLS=1`, the frozen
-V5 oracle setting) or ~105–160 s at 3–4 concurrent REPLs (16 cores; each Mathlib REPL is multi-GiB
-RSS, so contention is a real timing risk — an owner decision on §8 fidelity, to be informed by
-S1/S3 measurements).
+| phase (s) | S1 step 2 | S1 step 3 | S2 λ=0 / λ=1 | S3 |
+|---|---|---|---|---|
+| gen | 49.9 | 40.1 | ~37 | 37.3 |
+| old_log_prob | 3.0 | 2.7 | 3.0 / 2.8 | 2.8 |
+| adv (incl. async reward wait) | 15.7 | 6.6 | 6.9 / 7.1 | 6.9 |
+| update_actor | 10.1 | 9.9 | 12.1 / 11.7 | 11.8 |
+| reshard | 9.1 | 1.4 | — | — |
+| **step total** | **78.7** | **59.4** | **59.8 / 58.9** | **59.1** |
 
-| scenario | per step | 60 steps | note |
+* S1 step 1 was 575.4 s (`update_actor` 522.3 s) — a one-time outlier not reproduced in the
+  single-step S2/S3 runs; budget it as a possible +8–10 min on the first step of a run.
+* Single-step runs: ~200–230 s total including ~140 s startup (engine build + vLLM init).
+* Online reward verification: 5–17 s per 16-candidate step (0.3–1.1 s/row) — the info tree is
+  far cheaper on training rollouts than the 9.85 s/candidate Phase-B anchor (measured on the
+  historical P001 surface). Rev. 3's "verifier-dominated, 315 s/step" estimate is superseded.
+* Peak VRAM: S1 24 089 MiB (of 24 576), S2 18 129, S3 14 773 — with
+  `gpu_memory_utilization=0.60` the S1 peak leaves only ~0.5 GiB headroom; keep 0.60 and watch
+  the preflight.
+* Formal n=8 anchor (same 3090, V1 frozen shape; `p3_0_complete.yaml`): 136.4 s step
+  (gen 53.9, reward_async 49.4, old_log_prob 4.6, update_actor 11.1, save_checkpoint 17.2,
+  reshard 0.5); 30-step mean at steps 31–60 = **143.6 s/step**.
+
+### 13.3 Projection (owner §17) — from the measured fly90 cost
+
+| configuration | training | evaluation | total |
 |---|---|---|---|
-| both arms, serialized verifier | ≈ 480–640 s | ≈ 8–10.5 h/arm | verifier is 50–65 % of the step |
-| both arms, 4 REPLs | ≈ 270–390 s | ≈ 4.5–6.5 h/arm | needs the §8 concurrency decision |
+| 2 seeds × 2 arms × 40 steps, 5 checkpoints | 40 × 143.6 s × 4 ≈ 6.4 h | 5 models × 2.0–3.8 h ≈ 10–19 h | ≈ 16–25 h |
+| 2 seeds × 2 arms × 60 steps, 5 checkpoints | 60 × 143.6 s × 4 ≈ 9.6 h | 5 models × 2.0–3.8 h ≈ 10–19 h | ≈ 20–29 h |
+| 1 seed × 2 arms × 60 steps (pilot fallback) | ≈ 4.8 h | 3 models ≈ 6–11 h | ≈ 11–16 h |
 
-Evaluation per checkpoint (N theorems × n=8): N=112 ⇒ 896 candidates ≈ 0.7 h generation +
-2.5 h serialized info-tree verification (0.6–0.9 h at 4 REPLs).
+Evaluation per model = N=192 × n=8 = 1 536 candidates; V1 anchor 512 candidates = 2 453–4 506 s
+(1 721–3 766 s verification) ⇒ 2.0–3.8 h; V5 Phase-B worst case (9.85 s/candidate) ≈ 4.2 h.
+These are ranges; the launch preflight measures a 1-step n=8 training time before the four runs.
 
-### 13.3 Projection to be produced after S1 (owner §17)
-
-| configuration | GPU-hours | wall clock |
-|---|---|---|
-| 2 seeds × 2 arms × 40 steps, 5 checkpoints | from S1: `seconds_per_step` × 40 × 4 + evaluation | — |
-| 2 seeds × 2 arms × 60 steps, 5 checkpoints | from S1: `seconds_per_step` × 60 × 4 + evaluation | — |
-| 1 seed × 2 arms × 60 steps (pilot fallback) | ≈ half of the above | — |
-
-These rows are deliberately formulas, not numbers: the directive forbids freezing seeds/horizon
-before S1 reports the measured seconds/step and phase fractions. Rev. 2's order-of-magnitude table
-(≈ 30–70 GPU-hours across configurations, verifier-dominated) stands only as a sanity band.
-
-The tension remains: **the affordable horizon is small and the verifier is the dominant new cost**,
+The tension remains: **the affordable horizon is small and evaluation is the dominant cost**,
 while the historical evidence (§14.4) says a 60-step run of this recipe changes family-clean
 held-out success by ≈ 0.
 
@@ -754,10 +800,14 @@ Required field list, exactly:
    `H1_EXTERNAL_POOL_VERIFIED`, capacities 128/192/256 supported) → power audit v2 (§14.5 —
    **done**, artifact `v5_r001_power_v2.json`, no threshold frozen) → intervention implementation
    + fixtures (§7 — module `process_credit.py` and the §7.5 battery landed; the online adapter and
-   the training entry remain) → S0 → S1 → S2 → S3 (§10) → `V5_R001_PRELAUNCH_AUDIT_V2` (§16), with
+   the training entry remain) → S0 → S1 → S2 → S3 on fly122 (**done → STOP_FOR_OWNER**, 10 GB
+   card; audit v2) → owner decision 2026-12-30: **fly90 (RTX 3090 24 GB) is the compute node** →
+   S0–S3 re-run on fly90 (**done, all PASSED**, `9840e98`; §10.6) → `V5_R001_PRELAUNCH_AUDIT_V2`
+   (§16, updated with the fly90 record) → `docs/v5/V5-R001_formal_plan.md` (drafted), with
    commit/push/sync of the revised preregistration and the engineering artifacts.
 3. Still-OPEN owner decisions at freeze: horizon (40 vs 60 from S1), seeds (2 vs 1 per arm),
-   holdout N (128/192/256), exact thresholds/gates, verifier REPL concurrency.
+   holdout N (128/192/256), exact thresholds/gates, verifier REPL concurrency, checkpoint grid
+   (see `docs/v5/V5-R001_formal_plan.md` §2).
 4. Freeze: this document rewritten as `V5-R001_preregistration.md` with every OPEN resolved, the
    power artifact committed, seeds/horizon/checkpoints fixed, registry entry `PREREGISTERED`, and
    the owner's freeze signature.
@@ -796,6 +846,16 @@ Required field list, exactly:
     R001; smoke checkpoints are deleted and unusable; the formal R001 restarts both arms from
     theta0.
 
+### Rev. 4 changes (2026-12-30)
+
+12. **Compute node moved to fly90 (RTX 3090 24 GB).** The 10 GB fly122 card cannot complete an
+    optimizer step (STOP_FOR_OWNER, audit v2). §10, §11, §13.2, §13.3, §19 updated.
+13. **S0–S3 passed on fly90** with one allowed knob: `gpu_memory_utilization 0.30 → 0.60`
+    (both arms). §10.6 records the S1/S2/S3 measurements.
+14. **Measured per-step and evaluation cost** replaces the rev. 3 formulas in §13.2/§13.3.
+15. **Formal run plan** in `docs/v5/V5-R001_formal_plan.md` (platform, open owner choices,
+    measured budget, run protocol, tooling).
+
 ## 19. Prohibitions in force
 
 * No scientific training launch, no weight update for capability evidence, no capability
@@ -811,7 +871,8 @@ Required field list, exactly:
   classification or its `if_GO` field; the canonical analyzer is frozen after its metric-emitting
   run, so any analyzer change needs a new owner-approved amendment.
 * No process-reward rescue path: no gate, threshold or denominator changes after an outcome.
-* No moving formal training to fly90.
+* No formal compute on the 10 GB fly122 card (`STOP_FOR_OWNER`); **fly90 (RTX 3090 24 GB) is the
+  V5-R001 compute node** (owner decision 2026-12-30).
 * No continuation from smoke checkpoints; engineering checkpoints are deleted after verification.
 
 ## 20. Provenance
@@ -842,5 +903,12 @@ Required field list, exactly:
   `src/tinylean_rl/evaluation/p3c_stats.py`, `src/tinylean_rl/evaluation/v4_stats.py`,
   `src/tinylean_rl/verifier/kimina.py`, `scripts/v5_process_oracle.py`,
   `scripts/v4_p001_power.py`, `scripts/v5_r001_power_v2.py`.
+* fly90 re-run (2026-12-30, HEAD `9840e98`): artifacts `experiments/results/v5_r001_smoke/`
+  (s0/config_audit.json; s1/attempts.json + s1/attempt2_reparsed.json; s2/parity.json;
+  s3/online_counters.json + s3/archive/), audit `docs/v5/V5-R001_prelaunch_audit_v2.md`, formal
+  plan `docs/v5/V5-R001_formal_plan.md`, host_policy amendment in
+  `experiments/manifests/v5/registry.yaml`.
 * This draft is a coordination artifact: it records the authorized design audit and freezes
-  nothing. Rev. 2 was committed at `4520413`; rev. 3 implements the owner's pre-launch directive.
+  nothing. Rev. 2 was committed at `4520413`; rev. 3 at `edfeff5` implements the owner's
+  pre-launch directive; rev. 4 records the fly90 compute-node decision and the fly90 S0–S3
+  results.
