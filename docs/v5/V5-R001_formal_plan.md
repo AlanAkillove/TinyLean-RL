@@ -175,3 +175,24 @@ failure → `STOP_FOR_OWNER`; never re-roll, re-draw or re-cut the denominator.
 - No new process oracle, surface or parser heuristic; no λ tuning, φ centering, response-level
   summation or normalization search; no retrospective change to frozen V5-P001 artifacts.
 - `V5_R001_FORMAL_TRAINING_AUTHORIZED: NO` until the owner's freeze and launch act.
+
+## 7. Launch record (2026-12-30 ~23:30 CST, owner-ordered overnight run)
+
+- **Authorization.** Owner instruction 2026-12-30 ~23:30 CST: run the formal experiment unattended
+  overnight as a detached background process; reviewed in the morning.
+- **Executed settings** (the plan's fallback choices for the overnight window; also in the registry
+  `formal_run_20261230` block): horizon **40 steps**, **save_freq 20** (checkpoints at
+  `global_step_20` and `global_step_40`), `rollout.n=8`, `gpu_memory_utilization=0.60`, paired
+  seeds **1 and 2** via `+data.seed` with `data.shuffle=True` (the only configurable seed in this
+  pinned build; the FSDP rollout engine seed is fixed at 0, per V1 `seed_control_audit`),
+  `trainer.resume_mode=disable`.
+- **Preflight (n=8, 1 step).** SUCCESS: 513.3 s total, step 373.7 s (gen 69.4, old_log_prob 5.0,
+  update_actor 19.4, adv/reward wait 279.8), peak 15 277 MiB; 32 candidates, mapped 142,
+  no_code 18. The info-tree reward wait is the dominant, highly variable term (14 submitted
+  candidates took 279.7 s in this batch) — it sets the overnight horizon choice.
+- **Runner.** `scripts/v5_r001_formal.py all --steps 40 --save-freq 20`, detached with
+  `nohup setsid` (own session; stdout `runs/v5_r001_formal/all.log`), sequential schedule
+  control-seed1 → treatment-seed1 → control-seed2 → treatment-seed2; `runs/v5_r001_formal/status.json`
+  is rewritten after every run; a failed/OOM/timed-out run stops the schedule (`stopped` field).
+- **Not yet done (next).** H1 holdout evaluation (N=192 × n=8; theta0 + finals) and the canonical
+  analyzer.
