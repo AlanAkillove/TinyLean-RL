@@ -190,8 +190,9 @@ failure → `STOP_FOR_OWNER`; never re-roll, re-draw or re-cut the denominator.
   update_actor 19.4, adv/reward wait 279.8), peak 15 277 MiB; 32 candidates, mapped 142,
   no_code 18. The info-tree reward wait is the dominant, highly variable term (14 submitted
   candidates took 279.7 s in this batch) — it sets the overnight horizon choice.
-- **Runner.** `scripts/v5_r001_formal.py all --steps 40 --save-freq 20`, detached with
-  `nohup setsid` (own session; stdout `runs/v5_r001_formal/all.log`), sequential schedule
+- **Runner.** `scripts/v5_r001_formal.py all --steps 40 --save-freq 20`, run as a `systemd --user`
+  transient unit `v5-r001-formal.service` (user `Linger=yes`, so it survives session close; stdout
+  appended to `runs/v5_r001_formal/all.log`). Sequential schedule
   control-seed1 → treatment-seed1 → control-seed2 → treatment-seed2; `runs/v5_r001_formal/status.json`
   is rewritten after every run; a failed/OOM/timed-out run stops the schedule (`stopped` field).
 - **Not yet done (next).** H1 holdout evaluation (N=192 × n=8; theta0 + finals) and the canonical
