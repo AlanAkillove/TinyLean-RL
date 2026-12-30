@@ -352,13 +352,16 @@ class VramSampler(threading.Thread):
 #: R001 TaskRunner actor, so both parsers must tolerate (never require) that prefix - without it
 #: the S2/S3 evidence fields silently came out empty on the 2026-09-27 smokes.
 _WORKER_PREFIX = r"(?:\([^)]* pid=\d+\)\s*)?"
+#: Ray colorizes the worker prefix on a captured (non-TTY) log: ``\x1b[36m(...)\x1b[0m R001_...``.
+#: Without stripping it the 2026-12-30 fly90 S1 run recorded SUCCESS with zero parsed step metrics.
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 _R001_LINE = re.compile(rf"^{_WORKER_PREFIX}(R001_[A-Z_]+)\s+(.*)$")
 
 
 def parse_r001_lines(text: str) -> dict[str, list[Any]]:
     found: dict[str, list[Any]] = {}
     for line in text.splitlines():
-        match = _R001_LINE.match(line.strip())
+        match = _R001_LINE.match(_ANSI_ESCAPE.sub("", line).strip())
         if match is None or match.group(1) not in R001_LINE_PREFIXES:
             continue
         prefix, payload = match.group(1), match.group(2)
@@ -391,7 +394,7 @@ def parse_step_metrics(text: str) -> list[dict[str, float]]:
 
     rows: list[dict[str, float]] = []
     for line in text.splitlines():
-        match = _STEP_LINE.match(line.strip())
+        match = _STEP_LINE.match(_ANSI_ESCAPE.sub("", line).strip())
         if match is None:
             continue
         entry: dict[str, float] = {"step": float(match.group(1))}

@@ -117,3 +117,18 @@ def test_ray_prefixed_step_lines_are_parsed() -> None:
     log = "(R001TaskRunner pid=9) step:1 - actor/pg_loss:0.5 - perf/time_per_step:12.25\n"
     rows = smoke.parse_step_metrics(log)
     assert rows == [{"step": 1.0, "actor/pg_loss": 0.5, "perf/time_per_step": 12.25}]
+
+
+def test_ansi_colored_worker_lines_are_parsed() -> None:
+    # Ray colorizes the worker prefix on a captured log (seen in the 2026-12-30 fly90 S1 run:
+    # the run succeeded but every parsed metrics/R001 field was empty).
+    log = (
+        "\x1b[36m(R001TaskRunner pid=9)\x1b[0m step:1 - actor/pg_loss:0.5 - perf/time_per_step:12.25\n"
+        '\x1b[36m(R001TaskRunner pid=9)\x1b[0m R001_STATS {"credit_tokens": 53}\n'
+        '\x1b[36m(compute_reward_async pid=10)\x1b[0m R001_REWARD {"rows": 16, "submitted": 7}\n'
+    )
+    rows = smoke.parse_step_metrics(log)
+    assert rows == [{"step": 1.0, "actor/pg_loss": 0.5, "perf/time_per_step": 12.25}]
+    found = smoke.parse_r001_lines(log)
+    assert found["R001_STATS"] == [{"credit_tokens": 53}]
+    assert found["R001_REWARD"] == [{"rows": 16, "submitted": 7}]
