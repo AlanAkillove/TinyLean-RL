@@ -190,6 +190,7 @@ def stage_all(steps: int, save_freq: int, timeout_s: int | None) -> dict[str, An
             stopped = f"leftover GPU processes before {run_id}: {leftovers}"
             update_status({"stage": "all", "steps": steps, "save_freq": save_freq, "started_at": started_at, "runs": runs, "stopped": stopped})
             break
+        update_status({"stage": "all", "steps": steps, "save_freq": save_freq, "started_at": started_at, "runs": runs, "current": run_id})
         record = run_one(
             arm=arm,
             seed=seed,
