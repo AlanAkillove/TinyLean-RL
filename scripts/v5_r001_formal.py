@@ -55,7 +55,9 @@ def _replace(overrides: list[str], key: str, value: str) -> list[str]:
     return out
 
 
-def formal_overrides(*, arm: str, seed: int, steps: int, save_freq: int, run_id: str) -> list[str]:
+def formal_overrides(
+    *, arm: str, seed: int, steps: int, save_freq: int, run_id: str, resume: bool = False
+) -> list[str]:
     overrides = smoke.base_overrides(
         arm=arm,
         steps=steps,
@@ -70,7 +72,7 @@ def formal_overrides(*, arm: str, seed: int, steps: int, save_freq: int, run_id:
     overrides += [
         f"+data.seed={seed}",
         f"trainer.default_local_dir={CKPT_ROOT / run_id}",
-        "trainer.resume_mode=disable",
+        f"trainer.resume_mode={'auto' if resume else 'disable'}",
     ]
     return overrides
 
@@ -91,11 +93,14 @@ def run_one(
     save_freq: int,
     run_id: str,
     timeout_s: int | None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     started_at = _now()
     log_path = OUT_ROOT / run_id / "train.log"
     archive_dir = OUT_ROOT / run_id / "oracle_archive"
-    overrides = formal_overrides(arm=arm, seed=seed, steps=steps, save_freq=save_freq, run_id=run_id)
+    overrides = formal_overrides(
+        arm=arm, seed=seed, steps=steps, save_freq=save_freq, run_id=run_id, resume=resume
+    )
     result = smoke.run_trainer(
         overrides=overrides,
         log_path=log_path,
@@ -128,6 +133,7 @@ def run_one(
         "seed": seed,
         "steps": steps,
         "save_freq": save_freq,
+        "resumed_from_checkpoint": resume,
         "started_at": started_at,
         "finished_at": _now(),
         "outcome": outcome,
@@ -219,6 +225,12 @@ def main(argv: list[str] | None = None) -> int:
     p1.add_argument("--save-freq", type=int, default=20)
     p1.add_argument("--timeout-s", type=int, default=None)
     sub.add_parser("status")
+    p2 = sub.add_parser("resume")
+    p2.add_argument("--arm", choices=("control", "treatment"), required=True)
+    p2.add_argument("--seed", type=int, required=True)
+    p2.add_argument("--steps", type=int, default=40)
+    p2.add_argument("--save-freq", type=int, default=20)
+    p2.add_argument("--timeout-s", type=int, default=None)
     args = parser.parse_args(argv)
 
     if args.stage == "preflight":
@@ -229,6 +241,27 @@ def main(argv: list[str] | None = None) -> int:
         summary = stage_all(args.steps, args.save_freq, args.timeout_s)
         print(json.dumps(summary, sort_keys=True))
         return 0 if summary.get("stopped") is None else 1
+    if args.stage == "resume":
+        run_id = f"{args.arm}-seed{args.seed}"
+        status_path = OUT_ROOT / "status.json"
+        status: dict[str, Any] = json.loads(status_path.read_text()) if status_path.exists() else {"runs": {}}
+        status.pop("stopped", None)
+        status["current"] = run_id
+        update_status(status)
+        record = run_one(
+            arm=args.arm,
+            seed=args.seed,
+            steps=args.steps,
+            save_freq=args.save_freq,
+            run_id=run_id,
+            timeout_s=args.timeout_s or (args.steps * 300 + 1800),
+            resume=True,
+        )
+        status.setdefault("runs", {})[run_id] = record
+        status.pop("current", None)
+        update_status(status)
+        print(json.dumps({k: record[k] for k in ("run_id", "outcome", "seconds", "peak_vram_mib", "metrics_count")}, sort_keys=True))
+        return 0 if record["outcome"] == "SUCCESS" else 1
     status_path = OUT_ROOT / "status.json"
     print(status_path.read_text(encoding="utf-8") if status_path.exists() else "no status yet")
     return 0

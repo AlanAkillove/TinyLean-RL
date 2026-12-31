@@ -83,6 +83,7 @@ def _frozen_globals(monkeypatch):
     monkeypatch.setattr(R, "_CLIENT", None)
     monkeypatch.setattr(R, "_MAPPER", None)
     monkeypatch.setattr(R, "_FORMAT", None)
+    monkeypatch.setattr(R, "_RECOVERIES", 0)
     yield
     if R._ARCHIVE is not None:
         R._ARCHIVE.close()
@@ -322,11 +323,37 @@ def test_infrastructure_item_censors_and_checks_health(monkeypatch, mapper, tmp_
     assert summary["infra_censored"] == 1 and summary["verified"] == 0
 
 
-def test_unhealthy_oracle_aborts_the_step(monkeypatch, mapper) -> None:
+def test_unhealthy_oracle_recovers_and_resubmits(monkeypatch, mapper) -> None:
+    """V5-P001 Amendment A: canary down -> one restore, re-submit; the healed outcome is used."""
     oracle = FakeOracle({"error": "timed out"}, healthy=False)
-    with pytest.raises(VerifierUnhealthyError):
-        run_reward(monkeypatch, mapper, oracle, [(0, FORMAL, RESPONSE)])
-    assert oracle.health_checks == 1
+    recoveries: list[str] = []
+
+    def fake_recover(client, *, reason):
+        recoveries.append(reason)
+        oracle._healthy = True
+        oracle._item = verdict_item([tactic_node(SPAN_SIMP)])
+
+    monkeypatch.setattr(R, "_recover_oracle", fake_recover)
+    out = run_reward(monkeypatch, mapper, oracle, [(0, FORMAL, RESPONSE)])
+
+    assert len(recoveries) == 1
+    assert len(oracle.calls) == 2, "the candidate is re-submitted after the restore"
+    assert out[0]["score"] == 1.0 and out[0]["acc"] == 1.0
+    assert out[0]["process_credit"]["valid"] == 1
+
+
+def test_two_strike_wedge_censors_the_candidate(monkeypatch, mapper) -> None:
+    """V5-P001 Amendment A: wedged twice -> candidate censored (valid=0), step continues."""
+    oracle = FakeOracle({"error": "timed out"}, healthy=False)
+    recoveries: list[str] = []
+    monkeypatch.setattr(R, "_recover_oracle", lambda client, *, reason: recoveries.append(reason))
+    out = run_reward(monkeypatch, mapper, oracle, [(0, FORMAL, RESPONSE)])
+
+    assert len(recoveries) == 2, "one restore per strike; the step is never aborted"
+    assert len(oracle.calls) == 2
+    assert out[0]["score"] == 0.0 and out[0]["acc"] == 0.0
+    assert out[0]["process_credit"]["valid"] == 0
+    assert out[0]["process_credit"]["status"] == VerifyOutcome.VERIFIER_TIMEOUT.value
 
 
 def test_static_identity_binds_the_frozen_stack(monkeypatch, mapper) -> None:

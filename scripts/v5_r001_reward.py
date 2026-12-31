@@ -17,9 +17,11 @@ Per candidate, in this order, all against frozen code:
    exactly these two strings, never submitted) with probability ``no_code`` counted; anything else
    is submitted to the dedicated oracle with ``infotree`` requested, exactly like Phase B;
 4. infrastructure outcomes are *censored* (``valid = 0``), never counted as failures and never
-   entering ``g_bar`` (§4). They fail **closed** instead: if the oracle's own canary says the
-   instance is down, ``VerifierUnhealthyError`` aborts the step (the same contract as the frozen
-   Phase-B runner).
+   entering ``g_bar`` (§4). They keep the frozen V5-P001 Amendment-A semantics (draft §8): the
+   canary gates every infra event; if the instance is wedged (canary down), the dedicated
+   container is restarted once, the candidate re-submitted, and after a second strike the
+   candidate is censored and the container restored once more - never a step abort, unless the
+   recovery budget is exhausted (fail-close).
 
 Both arms run *this* function with the same endpoint, timeouts and ``MAX_REPLS`` (§15); the only
 difference between control and treatment is ``algorithm.r001_lambda`` in the advantage wrapper.
@@ -40,6 +42,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -57,6 +60,7 @@ from kimina_prover_rl.reward.format_reward import FormatReward
 from kimina_prover_rl.reward.proof_utils import FormatError, extract_proof_from_text
 
 from tinylean_rl.rl.process_credit import LAMBDA_PRIMARY, PHI
+from tinylean_rl.verifier.policy import VerifierUnhealthyError
 
 ORACLE_ENDPOINT_ENV = "TINYLEAN_R001_ORACLE_ENDPOINT"
 ORACLE_ARCHIVE_ENV = "TINYLEAN_R001_ORACLE_ARCHIVE"
@@ -146,6 +150,79 @@ def tool_feedback_of(result: dict[str, Any], outcome: int | None) -> str:
     return str(result.get("status", "unknown"))
 
 
+_RECOVERIES = 0
+
+
+def _container_restart() -> None:
+    """Restart the dedicated oracle container (V5-P001 Amendment A restore)."""
+
+    proc = subprocess.run(
+        ["docker", "restart", "-t", "10", S.ORACLE_INFRA["container"]],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=float(S.ORACLE_INFRA["restart_timeout_s"]),
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"docker restart {S.ORACLE_INFRA['container']} failed: {proc.stderr.strip()[:300]}"
+        )
+
+
+def _wait_healthy(client: Any) -> None:
+    deadline = time.monotonic() + float(S.ORACLE_INFRA["health_poll_timeout_s"])
+    while time.monotonic() < deadline:
+        if client.health()["ok"]:
+            return
+        time.sleep(float(S.ORACLE_INFRA["health_poll_interval_s"]))
+    raise RuntimeError("oracle /health did not recover within the frozen poll budget")
+
+
+def _recover_oracle(client: Any, *, reason: str) -> None:
+    """Bounded restore recovery: restart container, wait healthy, cold canary (fail-close)."""
+
+    global _RECOVERIES
+    if _RECOVERIES >= int(S.ORACLE_INFRA["max_recoveries_per_run"]):
+        raise RuntimeError("R001 oracle recovery budget exhausted; stop and inspect")
+    _RECOVERIES += 1
+    print(
+        "R001_ORACLE_RECOVERY " + json.dumps({"n": _RECOVERIES, "reason": reason}, sort_keys=True),
+        flush=True,
+    )
+    _container_restart()
+    _wait_healthy(client)
+    time.sleep(float(S.ORACLE_INFRA["restart_grace_s"]))
+    client.warmup()  # cold canary; raises on failure
+
+
+def _infrastructure_recovery(
+    client: Any, raw: dict[str, Any], *, pred: str, custom_id: str
+) -> dict[str, Any]:
+    """V5-P001 Amendment-A semantics for an infrastructure outcome (draft §8).
+
+    The canary gates every infra event. Healthy -> the candidate is censored as-is. Wedged ->
+    one bounded restore, re-submit the candidate; a second infra strike checks the canary again
+    and, if the instance is still wedged, censors the candidate (two-strike wedge) and restores
+    once more before continuing. Never aborts the step unless the recovery budget is exhausted.
+    """
+
+    try:
+        client.require_healthy()
+        return raw
+    except VerifierUnhealthyError:
+        pass
+    _recover_oracle(client, reason=f"canary unhealthy after infra for {custom_id}")
+    second = client.verify_raw(pred, custom_id=custom_id)
+    if not second["classified"].outcome.is_infrastructure:
+        return second
+    try:
+        client.require_healthy()
+        return second
+    except VerifierUnhealthyError:
+        _recover_oracle(client, reason=f"instance wedged again by {custom_id}; censoring candidate")
+        return second
+
+
 def reward(
     data_sources: Any = None,
     solution_strs: Any = None,
@@ -205,14 +282,12 @@ def reward(
         seconds: float | None = None
         if pred not in S.PRED_SENTINELS:
             raw = client.verify_raw(pred, custom_id=custom_id)
+            if raw["classified"].outcome.is_infrastructure:
+                raw = _infrastructure_recovery(client, raw, pred=pred, custom_id=custom_id)
             attempts = len(raw.get("attempts") or [])
             seconds = raw.get("seconds")
             item = raw["item"]
             submitted += 1
-            if raw["classified"].outcome.is_infrastructure:
-                # Candidate-specific censor unless the oracle itself is down, in which case the
-                # canary raises and the step stops (frozen Phase-B contract, owner §4).
-                client.require_healthy()
             _archive(raw, custom_id=custom_id, pred=pred, row=row)
 
         result = C.credit_for_candidate(
