@@ -115,7 +115,7 @@ def run_one(
         outcome = "TIMEOUT"
     elif result["returncode"] != 0:
         outcome = "FAILED"
-    elif len(metrics) < steps:
+    elif not metrics or int(metrics[-1].get("step", 0)) < steps:
         outcome = "INCOMPLETE"
     else:
         outcome = "SUCCESS"
@@ -146,6 +146,7 @@ def run_one(
         "log": str(log_path),
         "log_sha256": result["log_sha256"],
         "metrics_count": len(metrics),
+        "last_step": int(metrics[-1]["step"]) if metrics else None,
         "metrics_final": metrics[-1] if metrics else None,
         "stats": r001.get("R001_STATS", []),
         "reward_summaries": r001.get("R001_REWARD", []),
