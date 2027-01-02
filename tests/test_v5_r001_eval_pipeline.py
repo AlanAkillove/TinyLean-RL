@@ -358,3 +358,33 @@ def test_classify_taxonomy_rules() -> None:
         )
         == "UNFROZEN_THRESHOLD"
     )
+
+
+def test_pipeline_completion_helpers(tmp_path: Path, monkeypatch) -> None:
+    import v5_r001_pipeline as P
+
+    monkeypatch.setattr(P, "EVAL", tmp_path / "eval")
+    monkeypatch.setattr(P, "RUNS", tmp_path / "runs")
+    assert P.eval_complete("control-seed1") is False
+    payload = {"summary": {"candidates": P.N_THEOREMS * P.SAMPLES_PER_THEOREM}}
+    P.EVAL.mkdir(parents=True, exist_ok=True)
+    for label in ("control-seed1", "treatment-seed1", "control-seed2"):
+        (P.EVAL / f"{label}.json").write_text(json.dumps(payload))
+    assert P.eval_complete("control-seed1") is True
+    assert P.completed_seed_pairs() == [1]
+    (P.EVAL / "treatment-seed2.json").write_text(json.dumps(payload))
+    assert P.completed_seed_pairs() == [1, 2]
+
+
+def test_pipeline_wait_returns_on_success_and_failure(monkeypatch) -> None:
+    import v5_r001_pipeline as P
+
+    monkeypatch.setattr(P, "training_state", lambda: {r: "SUCCESS" for r in P.SEED_RUNS})
+    assert P.wait_for_training() is True
+
+    monkeypatch.setattr(
+        P,
+        "training_state",
+        lambda: {**{r: None for r in P.SEED_RUNS}, "control-seed1": "FAILED"},
+    )
+    assert P.wait_for_training() is False
